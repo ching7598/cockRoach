@@ -98,10 +98,20 @@ do {
 
 $fileName = [System.IO.Path]::GetFileName($currentPath)
 
+# ==========================================
+# 動畫參數
+# ==========================================
+
 $dead = $false
-$width = 30
-$position = 0
-$direction = 1
+
+# 蟑螂移動範圍
+$width = 40
+
+# 動畫更新間隔（毫秒）
+$animationInterval = 100
+
+# 蟑螂每次移動的字元數
+$moveSpeed = 1
 
 # ==========================================
 # STEP 3 ~ STEP 5. 蟑螂不斷移動
@@ -127,31 +137,45 @@ while (-not $dead) {
         }
     )
 
+    # 如果沒有其他目錄，但目前目錄仍在清單內，
+    # 則允許蟑螂繼續停留在原地
     if ($availableDirs.Count -eq 0) {
-        Write-Host ""
-        Write-Host "沒有其他可移動的目錄" -ForegroundColor Yellow
-        break
-    }
 
-    # STEP 3. 隨機選出下一個目錄
-    $targetDir = $availableDirs | Get-Random
-    $newPath = Join-Path $targetDir $fileName
-
-    try {
-        Move-Item -LiteralPath $currentPath `
-            -Destination $newPath `
-            -ErrorAction Stop
-    }
-    catch {
-        if (-not (Test-Path -LiteralPath $currentPath -PathType Leaf)) {
-            $dead = $true
+        if ($selectedDirs -contains $currentDir) {
+            $targetDir = $currentDir
         }
         else {
             Write-Host ""
-            Write-Host "蟑螂移動失敗：$_" -ForegroundColor Red
+            Write-Host "沒有可移動的目錄" -ForegroundColor Yellow
+            break
         }
+    }
+    else {
+        # STEP 3. 隨機選出下一個目錄
+        $targetDir = $availableDirs | Get-Random
+    }
 
-        break
+    $newPath = Join-Path $targetDir $fileName
+
+    # 如果目的地與目前位置不同，才移動檔案
+    if ($newPath -ne $currentPath) {
+
+        try {
+            Move-Item -LiteralPath $currentPath `
+                -Destination $newPath `
+                -ErrorAction Stop
+        }
+        catch {
+            if (-not (Test-Path -LiteralPath $currentPath -PathType Leaf)) {
+                $dead = $true
+            }
+            else {
+                Write-Host ""
+                Write-Host "蟑螂移動失敗：$_" -ForegroundColor Red
+            }
+
+            break
+        }
     }
 
     $currentPath = $newPath
@@ -162,80 +186,167 @@ while (-not $dead) {
 
     Clear-Host
 
+    # 第一行：蟑螂目前所在路徑
     Write-Host $currentPath -ForegroundColor Cyan
+
+    # 記錄動畫起始行
+    # 避免路徑過長而換行時覆蓋路徑文字
+    $animationTop = [Console]::CursorTop
 
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
 
     $position = 0
     $direction = 1
+    $frame = 0
 
-    while ($true) {
+    # 隱藏游標
+    [Console]::CursorVisible = $false
 
-        # 每次更新動畫時檢查蟑螂是否存在
-        if (-not (Test-Path -LiteralPath $currentPath -PathType Leaf)) {
-            $dead = $true
-            break
+    try {
+
+        while ($true) {
+
+            # 偵測蟑螂檔案是否存在
+            if (-not (Test-Path -LiteralPath $currentPath -PathType Leaf)) {
+                $dead = $true
+                break
+            }
+
+            # 計算剩餘秒數
+            $remaining = [Math]::Max(
+                0,
+                [Math]::Ceiling($N - $timer.Elapsed.TotalSeconds)
+            )
+
+            # ==================================
+            # 六隻腳交替擺動
+            # ==================================
+
+            $frame = ($frame + 1) % 2
+
+            if ($frame -eq 0) {
+                $legsTop    = ' \ | / '
+                $legsBottom = ' / | \ '
+            }
+            else {
+                $legsTop    = ' / | \ '
+                $legsBottom = ' \ | / '
+            }
+
+            # ==================================
+            # 根據移動方向改變蟑螂頭部
+            # ==================================
+
+            if ($direction -eq 1) {
+                $body = '<====o>'
+            }
+            else {
+                $body = '<o====>'
+            }
+
+            # ==================================
+            # 計算動畫可用寬度
+            # ==================================
+
+            $lineWidth = [Math]::Max(
+                1,
+                [Console]::WindowWidth - 1
+            )
+
+            $maxPosition = [Math]::Max(
+                0,
+                [Math]::Min($width, $lineWidth - $body.Length)
+            )
+
+            $position = [Math]::Min($position, $maxPosition)
+
+            $space = " " * $position
+
+            # 組合蟑螂的三行圖案
+            $line1 = "$space$legsTop"
+            $line2 = "$space$body"
+            $line3 = "$space$legsBottom"
+            $line4 = "Remaining: $remaining sec"
+
+            # ==================================
+            # 將游標移回動畫起始位置
+            # ==================================
+
+            [Console]::SetCursorPosition(0, $animationTop)
+
+            # 繪製蟑螂上方三隻腳
+            Write-Host ($line1.PadRight($lineWidth)) `
+                -ForegroundColor Green
+
+            # 繪製蟑螂身體
+            Write-Host ($line2.PadRight($lineWidth)) `
+                -ForegroundColor Green
+
+            # 繪製蟑螂下方三隻腳
+            Write-Host ($line3.PadRight($lineWidth)) `
+                -ForegroundColor Green
+
+            # 顯示倒數秒數
+            Write-Host ($line4.PadRight($lineWidth)) `
+                -ForegroundColor Yellow
+
+            # 倒數結束
+            if ($remaining -le 0) {
+                break
+            }
+
+            # ==================================
+            # 計算蟑螂下一個位置
+            # ==================================
+
+            $position += ($direction * $moveSpeed)
+
+            # 抵達右側邊界，轉向左方
+            if ($position -ge $maxPosition) {
+                $position = $maxPosition
+                $direction = -1
+            }
+
+            # 抵達左側邊界，轉向右方
+            elseif ($position -le 0) {
+                $position = 0
+                $direction = 1
+            }
+
+            # 等待下一個動畫影格
+            Start-Sleep -Milliseconds $animationInterval
         }
+    }
+    finally {
 
-        $remaining = [Math]::Max(
-            0,
-            [Math]::Ceiling($N - $timer.Elapsed.TotalSeconds)
-        )
+        # 恢復游標顯示
+        [Console]::CursorVisible = $true
 
-        if ($direction -eq 1) {
-            $roach = 'o==>'
-        }
-        else {
-            $roach = '<==o'
-        }
-
-        $leftSpace = " " * $position
-        $rightSpace = " " * ($width - $position)
-
-        $animation = "[$leftSpace$roach$rightSpace] $remaining sec"
-
-        # 在同一行更新動畫
-        Write-Host "`r$($animation.PadRight(60))" `
-            -NoNewline `
-            -ForegroundColor Green
-
-        if ($remaining -le 0) {
-            break
-        }
-
-        # 計算蟑螂下一個位置
-        $position += $direction
-
-        if ($position -ge $width) {
-            $position = $width
-            $direction = -1
-        }
-        elseif ($position -le 0) {
-            $position = 0
-            $direction = 1
-        }
-
-        Start-Sleep -Milliseconds 100
+        $timer.Stop()
     }
 
-    $timer.Stop()
-
+    # ======================================
     # STEP 5.
     # 倒數結束後，以目前路徑作為起始路徑
     # 回到STEP 3
+    # ======================================
 }
 
 # ==========================================
 # STEP 6. 蟑螂死亡
 # ==========================================
 
+[Console]::CursorVisible = $true
+
 Write-Host ""
 Write-Host ""
 
 if ($dead) {
+
     Write-Host "cockRoach died" -ForegroundColor Red
 }
 else {
+
     Write-Host "cockRoach stopped" -ForegroundColor Yellow
 }
 
